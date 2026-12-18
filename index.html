@@ -46,6 +46,9 @@ li span{font-weight:600;color:var(--red);white-space:nowrap}
 #adminLink,#adminLogout{color:var(--muted);text-align:center;font-size:.9rem}
 #testSpin{background:var(--gold);color:#281e04;width:100%;font-size:1.2rem}
 #adminNote{text-align:center;margin:0;font-size:.95rem;line-height:1.45}
+dialog{border:2px solid var(--gold);border-radius:18px;width:min(90vw,350px);background:var(--card);color:var(--ink);padding:22px}
+dialog::backdrop{background:#08130dc9}dialog form{display:grid;gap:14px}dialog input{width:100%;box-sizing:border-box}dialog p{margin:0;font-size:.94rem}#err{color:var(--red)}
+#toolsTitle{font-size:1rem}#adminLink{display:block;text-decoration:none;background:var(--green);color:white;padding:14px;border-radius:10px}
 </style>
 </head>
 <body>
@@ -63,19 +66,19 @@ li span{font-weight:600;color:var(--red);white-space:nowrap}
 </section>
 
 <section class="panel">
-  <h2>Your name</h2>
-  <div class="row"><input id="name" maxlength="30" placeholder="Enter your name" autocomplete="off"></div>
-  <div class="msg" id="msg">Enter your name to unlock the spin.</div>
-  <p id="availability" style="font-size:.9rem;line-height:1.5" aria-live="polite">Checking shared prizes…</p>
-  <button id="spin" disabled>Final Draw</button>
-  <a id="adminLink" href="https://maayongpaskokaninyo-draws.artfullatte128.chatgpt.site/admin" target="_top">Admin sign-in</a>
+  <a id="adminLink" href="https://maayongpaskokaninyo-draws.artfullatte128.chatgpt.site/admin" target="_top">Sign in to draw</a>
   <div class="row" style="justify-content:space-between;align-items:center">
     <h2>Winners on this device</h2>
-    <button class="ghost" id="host" type="button">Host</button><input id="hostKey" type="file" hidden accept=".txt,text/plain"><span id="tools" class="row" hidden><button class="ghost" id="csv">Download CSV</button><button class="ghost" id="clear">Clear local list</button></span>
+    <span class="row"><button class="ghost" id="csv">Download CSV</button><button class="ghost" id="clear">Clear List</button></span>
   </div>
   <p role="status" id="hostMsg"></p><ol id="winners"></ol>
 </section>
 </main>
+<dialog id="gate"><form id="enterPass">
+<h2 id="actionTitle"></h2><p id="hint"></p>
+<label for="pass">Wheel password</label><input type="password" id="pass" autocomplete="off" required maxlength="128">
+<p id="err" role="alert"></p><div class="row"><button id="proceed">Continue</button><button class="ghost" type="button" id="cancel">Cancel</button></div>
+</form></dialog>
 
 <script>
 (function(){
@@ -94,35 +97,19 @@ var SHEET_URL="";
 var csvBtn=document.getElementById("csv"),db=null,dl=null;
 var N=PRIZES.length,SEG=2*Math.PI/N,rot=0,spinning=false,winners=[],armClear=false;
 
-const api="https://maayongpaskokaninyo-draws.artfullatte128.chatgpt.site/draw",availability=document.getElementById('availability');
-let taken=new Set(),busy=false;
-function updateShared(data){
- if(!Array.isArray(data.claimed))throw Error();
- data.claimed.forEach(i=>taken.add(i));
- availability.textContent="One winner each • "+[10,11,12].map(i=>PRIZES[i]+(taken.has(i)?" ✓ claimed":" available")).join(" · ");
- if(!spinning)draw();
-}
-async function refresh(){
- if(busy||document.hidden)return;
- busy=true;
- try{updateShared(await (await fetch(api,{cache:'no-store',signal:AbortSignal.timeout(12000)})).json())}
- catch{availability.textContent="Unable to check shared prizes. Please reconnect before spinning."}
- finally{busy=false}
-}
+const api="/draw";
 function draw(){
   var c=300,r=290;ctx.clearRect(0,0,600,600);
   for(var i=0;i<N;i++){
     var a0=rot+i*SEG-Math.PI/2,a1=a0+SEG;
     ctx.beginPath();ctx.moveTo(c,c);ctx.arc(c,c,r,a0,a1);ctx.closePath();
     ctx.fillStyle=COLORS[i%3];if(i===N-1&&i%3===0)ctx.fillStyle="#7a1420";
-    if(taken.has(i)&&!spinning)ctx.fillStyle="#535960";
     ctx.fill();ctx.strokeStyle="#fff8e6";ctx.lineWidth=3;ctx.stroke();
     ctx.save();ctx.translate(c,c);ctx.rotate(a0+SEG/2);
     ctx.fillStyle=(i%3===2)?"#2a1a05":"#fff8e6";
     ctx.textAlign="right";ctx.textBaseline="middle";
     var t=PRIZES[i];
-    if(taken.has(i)&&!spinning){ctx.fillStyle="white";ctx.font="700 22px sans-serif";ctx.fillText("Claimed",r-26,0);}
-    else if(LINES[t]){
+    if(LINES[t]){
       ctx.font="700 21px Fredoka,Trebuchet MS,sans-serif";
       ctx.fillText(LINES[t][0],r-26,-12);ctx.fillText(LINES[t][1],r-26,12);
     }else{
@@ -133,41 +120,39 @@ function draw(){
   }
 }
 
-function record(w){
-  winners.push(w);save();render();
-  if(SHEET_URL){try{fetch(SHEET_URL,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain"},body:JSON.stringify(w)}).catch(function(){});}catch(e){}}
+const notice=document.getElementById("hostMsg");
+const gate=document.getElementById('gate'),entry=document.getElementById('pass'),err=document.getElementById('err');
+let action;
+function ask(kind){
+ if(spinning)return;
+ action=kind;
+ document.getElementById('actionTitle').textContent=kind==='csv'?'Download CSV':'Clear List';
+ document.getElementById('hint').textContent=kind==='csv'?'Export results saved in this browser.':'This permanently removes results from this browser. Shared prizes and turns stay unchanged.';
+ document.getElementById('proceed').textContent=kind==='csv'?'Download':'Clear List';
+ err.textContent='';entry.value='';gate.showModal();entry.focus();
 }
-const host=document.getElementById('host'),keyFile=document.getElementById('hostKey'),tools=document.getElementById('tools'),notice=document.getElementById('hostMsg');
-let unlocked=false,lockTimer;
-function lockHost(){
-  unlocked=false;tools.hidden=true;host.textContent='Host';notice.textContent='';
-  clearTimeout(lockTimer);armClear=false;clearBtn.textContent='Clear local list';keyFile.value='';
-}
-host.onclick=()=>{
-  if(unlocked)return lockHost();
-  notice.textContent='Select your private Wheel-Host-Key.txt file to unlock host controls.';
-  keyFile.click();
+document.getElementById('cancel').onclick=()=>gate.close();
+gate.onclose=()=>{entry.value='';action=null};
+csvBtn.onclick=()=>ask('csv');
+clearBtn.onclick=()=>ask('clear');
+document.getElementById('enterPass').onsubmit=async ev=>{
+ ev.preventDefault();
+ const kind=action,button=document.getElementById('proceed');button.disabled=true;
+ try{
+ const res=await fetch('https://maayongpaskokaninyo-draws.artfullatte128.chatgpt.site/verify',{method:'POST',body:entry.value.trim(),signal:AbortSignal.timeout(10000)});
+ if(!gate.open||action!==kind)return;
+ entry.value='';
+ if(!res.ok||!(await res.json()).ok){err.textContent='Password not accepted.';entry.focus();return}
+ gate.close();load();
+ if(kind==='csv')download();
+ else{localStorage.removeItem('xmasWinners');winners=[];render();check();notice.textContent='Local list cleared. Prize claims and turns are unchanged.'}
+ }catch{err.textContent='Could not verify the password. Please retry.'}finally{button.disabled=false}
 };
-keyFile.onchange=async()=>{
-  const f=keyFile.files[0];keyFile.value='';
-  if(!f)return;
-  try{
-    if(f.size>256)throw Error();
-    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode((await f.text()).trim()));
-    const hex=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
-    if(hex!=='02ec400f016ef12e8609204f508d15b74b5fe315ca02e36350fd380db858ee45')throw Error();
-    unlocked=true;tools.hidden=false;host.textContent='Lock';
-    notice.textContent='Host controls unlocked for 10 minutes. Clearing local results does not reset shared prizes or spins.';
-    lockTimer=setTimeout(lockHost,600000);
-  }catch(e){lockHost();notice.textContent='Unable to unlock. Choose the correct host key on the HTTPS site.';}
-};
-window.addEventListener('pagehide',lockHost);
 function cell(v){v=String(v);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"';}
-csvBtn.addEventListener("click",function(){
-  if(!unlocked)return;
+function download(){
   var rows=["Name,Prize,Time"].concat(winners.map(function(w){return [cell(w.name),cell(w.prize),cell(w.ts?new Date(w.ts).toISOString():"")].join(",");}));
   var a=document.createElement("a");a.href=URL.createObjectURL(new Blob([rows.join("\r\n")],{type:"text/csv"}));a.download="christmas-wheel-results.csv";document.body.appendChild(a);a.click();a.remove();
-});
+}
 function load(){try{winners=JSON.parse(localStorage.getItem("xmasWinners")||"[]")||[];}catch(e){winners=[];}}
 function save(){try{localStorage.setItem("xmasWinners",JSON.stringify(winners));}catch(e){}}
 function render(){
@@ -178,77 +163,8 @@ function render(){
     b.textContent=w.name;s.textContent=w.prize;li.appendChild(b);li.appendChild(s);list.appendChild(li);
   });
 }
-function keyFor(name){return String(name).normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase();}
-function previous(name){return winners.filter(w=>keyFor(w.name)===keyFor(name));}
-function check(){
-  if(spinning)return;
-  const who=nameEl.value.trim(),count=Math.max(previous(who).length,...previous(who).map(w=>w.slot||0));
-  spinBtn.disabled=!who||count>=2;
-  msg.textContent=!who?"Enter your name to unlock the spin.":count>=2?"Both spins used. Next player, enter your name.":count===1?"1 spin left. You’ll get a different result!":"2 spins left. Good luck!";
-}
-window.addEventListener("storage",e=>{if(e.key===null||e.key==="xmasWinners"){load();render();check();}});
-
-nameEl.addEventListener("input",check);
-nameEl.addEventListener("keydown",function(e){if(e.key==="Enter"&&!spinBtn.disabled)spin();});
-spinBtn.addEventListener("click",spin);
-
-async function spin(){
-  var who=nameEl.value.trim();
-  if(!who||spinning)return;
-  load();
-  const past=previous(who);
-  if(past.length>=2){check();return;}
-  const choices=POOL.filter(i=>!past.some(w=>w.prize===PRIZES[i]));
-  if(!choices.length)return;
-  spinning=true;spinBtn.disabled=true;nameEl.disabled=true;resEl.textContent="";msg.textContent="Spinning…";
-  let t;
-  try{
-    const player=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(keyFor(who)))),n=>n.toString(16).padStart(2,'0')).join('');
-    const pending='pending-wheel-'+player;
-    const token=localStorage.getItem(pending)||crypto.randomUUID();
-    localStorage.setItem(pending,token);
-    const resp=await fetch(api,{method:'POST',body:JSON.stringify({token,player,prior:past.length?PRIZES.indexOf(past[0].prize):-1}),signal:AbortSignal.timeout(15000)});
-    const result=await resp.json();
-    updateShared(result);
-    if(result.done){localStorage.removeItem(pending);spinning=false;nameEl.disabled=false;spinBtn.disabled=true;msg.textContent='Both spins already used for this name.';draw();return;}
-    t=result.prize;
-    if(!POOL.includes(t))throw Error();
-    load();
-    if(!winners.some(w=>w.token===token)){winners.push({name:who,prize:PRIZES[t],ts:Date.now(),slot:result.slot,token});save()}
-    localStorage.removeItem(pending);
-  }catch(e){spinning=false;nameEl.disabled=false;check();msg.textContent='Could not confirm your spin. Retry with the same name.';return}
-
-  var jitter=(Math.random()-.5)*SEG*.7;
-  var cur=((rot%(2*Math.PI))+2*Math.PI)%(2*Math.PI);
-  var target=2*Math.PI-(t*SEG+SEG/2)+jitter;
-  var delta=((target-cur)%(2*Math.PI)+2*Math.PI)%(2*Math.PI)+2*Math.PI*(6+Math.floor(Math.random()*3));
-  var start=rot,dur=5200,t0=null;
-  function step(ts){
-    if(t0===null)t0=ts;
-    var p=Math.min((ts-t0)/dur,1),e=1-Math.pow(1-p,4);
-    rot=start+delta*e;draw();
-    if(p<1)requestAnimationFrame(step);else finish(who,PRIZES[t]);
-  }
-  requestAnimationFrame(step);
-}
-function finish(who,prize){
-  spinning=false;nameEl.disabled=false;
-  load();
-  render();draw();
-  var lose=prize.indexOf("Better")===0;
-  resEl.textContent=lose?who+": Better Luck next time!":who+" wins "+prize+"! 🎄";
-  check();
-  if(spinBtn.disabled)nameEl.select();
-}
-clearBtn.addEventListener("click",function(){
-  if(!unlocked)return;
-  if(spinning)return;
-  if(!armClear){armClear=true;clearBtn.textContent="Tap again to confirm";setTimeout(function(){armClear=false;clearBtn.textContent="Clear local list";},3000);return;}
-  if(db){db.collection("spins").get().then(function(q){q.docs.forEach(function(d){db.doc("spins/"+d.id).delete().catch(function(){});});}).catch(function(){});}
-  winners=[];save();render();check();armClear=false;clearBtn.textContent="Clear local list";
-});
-load();render();draw();check();refresh();setInterval(refresh,20000);window.addEventListener("focus",refresh);
+function check(){}
+load();render();draw();check();
 })();
 </script>
-</body>
-</html>
+</body></html>
