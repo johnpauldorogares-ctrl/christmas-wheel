@@ -48,7 +48,7 @@ li span{font-weight:600;color:var(--red);white-space:nowrap}
 <body>
 <main>
 <h1>Christmas Prize Wheel</h1>
-<p class="sub">Type your name, then spin for a prize.</p>
+<p class="sub">Two spins per name on this browser. No repeat prizes!</p>
 
 <section class="stage">
   <div class="wheelbox">
@@ -156,11 +156,16 @@ function render(){
     b.textContent=w.name;s.textContent=w.prize;li.appendChild(b);li.appendChild(s);list.appendChild(li);
   });
 }
+function keyFor(name){return String(name).normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase();}
+function previous(name){return winners.filter(w=>keyFor(w.name)===keyFor(name));}
 function check(){
-  var ok=nameEl.value.trim().length>0&&!spinning;
-  spinBtn.disabled=!ok;
-  if(!spinning)msg.textContent=ok?"Ready, "+nameEl.value.trim()+"! Spin away.":"Enter your name to unlock the spin.";
+  if(spinning)return;
+  const who=nameEl.value.trim(),count=previous(who).length;
+  spinBtn.disabled=!who||count>=2;
+  msg.textContent=!who?"Enter your name to unlock the spin.":count>=2?"Both spins used. Next player, enter your name.":count===1?"1 spin left. You’ll get a different result!":"2 spins left. Good luck!";
 }
+window.addEventListener("storage",e=>{if(e.key===null||e.key==="xmasWinners"){load();render();check();}});
+
 nameEl.addEventListener("input",check);
 nameEl.addEventListener("keydown",function(e){if(e.key==="Enter"&&!spinBtn.disabled)spin();});
 spinBtn.addEventListener("click",spin);
@@ -168,8 +173,13 @@ spinBtn.addEventListener("click",spin);
 function spin(){
   var who=nameEl.value.trim();
   if(!who||spinning)return;
+  load();
+  const past=previous(who);
+  if(past.length>=2){check();return;}
+  const choices=POOL.filter(i=>!past.some(w=>w.prize===PRIZES[i]));
+  if(!choices.length)return;
   spinning=true;spinBtn.disabled=true;nameEl.disabled=true;resEl.textContent="";msg.textContent="Spinning…";
-  var t=POOL[Math.floor(Math.random()*POOL.length)];
+  var t=choices[Math.floor(Math.random()*choices.length)];
   var jitter=(Math.random()-.5)*SEG*.7;
   var cur=((rot%(2*Math.PI))+2*Math.PI)%(2*Math.PI);
   var target=2*Math.PI-(t*SEG+SEG/2)+jitter;
@@ -185,18 +195,21 @@ function spin(){
 }
 function finish(who,prize){
   spinning=false;nameEl.disabled=false;
+  load();
+  const prior=previous(who);
+  if(prior.length>=2||prior.some(w=>w.prize===prize)){render();check();return;}
   var lose=prize.indexOf("Better")===0;
   record({name:who,prize:lose?"Better Luck next time":prize,ts:Date.now()});
   resEl.textContent=lose?who+": Better Luck next time!":who+" wins "+prize+"! 🎄";
-  nameEl.value="";check();
-  msg.textContent="Next player: enter a name to spin.";
+  check();
+  if(spinBtn.disabled)nameEl.select();
 }
 clearBtn.addEventListener("click",function(){
   if(!unlocked)return;
   if(spinning)return;
   if(!armClear){armClear=true;clearBtn.textContent="Tap again to confirm";setTimeout(function(){armClear=false;clearBtn.textContent="Clear list";},3000);return;}
   if(db){db.collection("spins").get().then(function(q){q.docs.forEach(function(d){db.doc("spins/"+d.id).delete().catch(function(){});});}).catch(function(){});}
-  winners=[];save();render();armClear=false;clearBtn.textContent="Clear list";
+  winners=[];save();render();check();armClear=false;clearBtn.textContent="Clear list";
 });
 load();render();draw();check();
 })();
