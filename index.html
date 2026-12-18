@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Christmas Prize Wheel</title>
+<meta name="claude:search" content="A Christmas spinning prize wheel game. Players type their name, then spin to win a prize, and a winners list records each name with their prize. Festive red, green and gold look. Similar to a raffle or lucky wheel.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f1e7;--ink:#1d2b22;--card:#ffffff;--line:#d9d0bd;--red:#b3202f;--green:#1f5a3a;--gold:#e8b53a;--muted:#5d6b62;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f2619;--ink:#f6f1e7;--card:#173524;--line:#2d5640;--muted:#a9bdb0}}
+:root[data-theme="dark"]{--bg:#0f2619;--ink:#f6f1e7;--card:#173524;--line:#2d5640;--muted:#a9bdb0}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Fredoka","Trebuchet MS",system-ui,sans-serif;min-height:100vh}
+main{max-width:1000px;margin:0 auto;padding:20px 16px 40px;display:grid;gap:24px;grid-template-columns:1fr}
+@media(min-width:860px){main{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:start}}
+h1{grid-column:1/-1;margin:0;font-size:clamp(1.8rem,5vw,2.8rem);text-align:center;color:var(--red);letter-spacing:.5px}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]) h1{color:var(--gold)}}
+.sub{grid-column:1/-1;text-align:center;margin:-14px 0 0;color:var(--muted)}
+.stage{display:flex;flex-direction:column;align-items:center;gap:16px}
+.wheelbox{position:relative;width:100%;max-width:520px}
+canvas{width:100%;height:auto;display:block;border-radius:50%;box-shadow:0 0 0 8px var(--gold),0 0 0 14px var(--red),0 10px 30px rgba(0,0,0,.3)}
+.pointer{position:absolute;top:-14px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:16px solid transparent;border-right:16px solid transparent;border-top:34px solid var(--ink);filter:drop-shadow(0 2px 2px rgba(0,0,0,.4));z-index:2}
+.hub{position:absolute;top:50%;left:50%;width:14%;aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;background:var(--gold);border:4px solid var(--red)}
+.panel{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+input{flex:1;min-width:0;font:inherit;padding:12px 14px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink)}
+input:focus-visible,button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:12px 18px;cursor:pointer;background:var(--red);color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.ghost{background:transparent;color:var(--muted);border:2px solid var(--line);padding:6px 12px;font-size:.85rem}
+#spin{width:100%;font-size:1.2rem;background:var(--green)}
+.msg{min-height:1.5em;text-align:center;font-weight:600}
+.result{font-size:1.4rem;text-align:center;min-height:2.4em}
+h2{margin:0;font-size:1.2rem}
+ol{margin:0;padding:0;list-style:none;display:grid;gap:6px;max-height:420px;overflow:auto}
+li{display:flex;justify-content:space-between;gap:10px;padding:8px 12px;border-radius:8px;background:var(--bg);border-left:5px solid var(--green)}
+li b{overflow-wrap:anywhere}
+li span{font-weight:600;color:var(--red);white-space:nowrap}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]) li span{color:var(--gold)}}
+.empty{color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+<h1>Christmas Prize Wheel</h1>
+<p class="sub">Type your name, then spin for a prize.</p>
+
+<section class="stage">
+  <div class="wheelbox">
+    <div class="pointer"></div>
+    <canvas id="wheel" width="600" height="600" aria-label="Prize wheel"></canvas>
+    <div class="hub"></div>
+  </div>
+  <div class="result" id="result" aria-live="polite"></div>
+</section>
+
+<section class="panel">
+  <h2>Your name</h2>
+  <div class="row"><input id="name" maxlength="30" placeholder="Enter your name" autocomplete="off"></div>
+  <div class="msg" id="msg">Enter your name to unlock the spin.</div>
+  <button id="spin" disabled>Spin the wheel</button>
+  <div class="row" style="justify-content:space-between;align-items:center">
+    <h2>Winners</h2>
+    <span class="row"><button class="ghost" id="csv">Download CSV</button><button class="ghost" id="clear">Clear list</button></span>
+  </div>
+  <ol id="winners"></ol>
+</section>
+</main>
+
+<script>
+(function(){
+var PRIZES=["100","300","500","1","5","10","20","Better Luck next time","1k","5Kls of rice"];
+var LINES={"Better Luck next time":["Better Luck","next time"],"5Kls of rice":["5Kls","of rice"]};
+var COLORS=["#b3202f","#1f5a3a","#e8b53a"];
+// Only these ever come up. 500 and 1k are display-only.
+// Rice (index 9) is listed twice, so it is 2x as likely as the others.
+var POOL=[0,1,3,4,5,6,7,9,9];
+var cv=document.getElementById("wheel"),ctx=cv.getContext("2d");
+var nameEl=document.getElementById("name"),spinBtn=document.getElementById("spin");
+var msg=document.getElementById("msg"),resEl=document.getElementById("result");
+var list=document.getElementById("winners"),clearBtn=document.getElementById("clear");
+// Paste your Google Apps Script web app URL between the quotes to send every spin to a Google Sheet.
+var SHEET_URL="";
+var csvBtn=document.getElementById("csv"),db=null,dl=null;
+var N=PRIZES.length,SEG=2*Math.PI/N,rot=0,spinning=false,winners=[],armClear=false;
+
+function draw(){
+  var c=300,r=290;ctx.clearRect(0,0,600,600);
+  for(var i=0;i<N;i++){
+    var a0=rot+i*SEG-Math.PI/2,a1=a0+SEG;
+    ctx.beginPath();ctx.moveTo(c,c);ctx.arc(c,c,r,a0,a1);ctx.closePath();
+    ctx.fillStyle=COLORS[i%3];if(i===N-1&&i%3===0)ctx.fillStyle="#7a1420";
+    ctx.fill();ctx.strokeStyle="#fff8e6";ctx.lineWidth=3;ctx.stroke();
+    ctx.save();ctx.translate(c,c);ctx.rotate(a0+SEG/2);
+    ctx.fillStyle=(i%3===2)?"#2a1a05":"#fff8e6";
+    ctx.textAlign="right";ctx.textBaseline="middle";
+    var t=PRIZES[i];
+    if(LINES[t]){
+      ctx.font="700 21px Fredoka,Trebuchet MS,sans-serif";
+      ctx.fillText(LINES[t][0],r-26,-12);ctx.fillText(LINES[t][1],r-26,12);
+    }else{
+      ctx.font="700 34px Fredoka,Trebuchet MS,sans-serif";
+      ctx.fillText(t,r-26,0);
+    }
+    ctx.restore();
+  }
+}
+
+function record(w){
+  winners.push(w);save();render();
+  if(SHEET_URL){try{fetch(SHEET_URL,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain"},body:JSON.stringify(w)}).catch(function(){});}catch(e){}}
+}
+function cell(v){v=String(v);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"';}
+csvBtn.addEventListener("click",function(){
+  var rows=["Name,Prize,Time"].concat(winners.map(function(w){return [cell(w.name),cell(w.prize),cell(w.ts?new Date(w.ts).toISOString():"")].join(",");}));
+  var a=document.createElement("a");a.href=URL.createObjectURL(new Blob([rows.join("\r\n")],{type:"text/csv"}));a.download="christmas-wheel-results.csv";document.body.appendChild(a);a.click();a.remove();
+});
+function load(){try{winners=JSON.parse(localStorage.getItem("xmasWinners")||"[]")||[];}catch(e){winners=[];}}
+function save(){try{localStorage.setItem("xmasWinners",JSON.stringify(winners));}catch(e){}}
+function render(){
+  list.innerHTML="";
+  if(!winners.length){var li=document.createElement("li");li.className="empty";li.textContent="No winners yet.";list.appendChild(li);return;}
+  winners.slice().reverse().forEach(function(w){
+    var li=document.createElement("li"),b=document.createElement("b"),s=document.createElement("span");
+    b.textContent=w.name;s.textContent=w.prize;li.appendChild(b);li.appendChild(s);list.appendChild(li);
+  });
+}
+function check(){
+  var ok=nameEl.value.trim().length>0&&!spinning;
+  spinBtn.disabled=!ok;
+  if(!spinning)msg.textContent=ok?"Ready, "+nameEl.value.trim()+"! Spin away.":"Enter your name to unlock the spin.";
+}
+nameEl.addEventListener("input",check);
+nameEl.addEventListener("keydown",function(e){if(e.key==="Enter"&&!spinBtn.disabled)spin();});
+spinBtn.addEventListener("click",spin);
+
+function spin(){
+  var who=nameEl.value.trim();
+  if(!who||spinning)return;
+  spinning=true;spinBtn.disabled=true;nameEl.disabled=true;resEl.textContent="";msg.textContent="Spinning…";
+  var t=POOL[Math.floor(Math.random()*POOL.length)];
+  var jitter=(Math.random()-.5)*SEG*.7;
+  var cur=((rot%(2*Math.PI))+2*Math.PI)%(2*Math.PI);
+  var target=2*Math.PI-(t*SEG+SEG/2)+jitter;
+  var delta=((target-cur)%(2*Math.PI)+2*Math.PI)%(2*Math.PI)+2*Math.PI*(6+Math.floor(Math.random()*3));
+  var start=rot,dur=5200,t0=null;
+  function step(ts){
+    if(t0===null)t0=ts;
+    var p=Math.min((ts-t0)/dur,1),e=1-Math.pow(1-p,4);
+    rot=start+delta*e;draw();
+    if(p<1)requestAnimationFrame(step);else finish(who,PRIZES[t]);
+  }
+  requestAnimationFrame(step);
+}
+function finish(who,prize){
+  spinning=false;nameEl.disabled=false;
+  var lose=prize.indexOf("Better")===0;
+  record({name:who,prize:lose?"Better Luck next time":prize,ts:Date.now()});
+  resEl.textContent=lose?who+": Better Luck next time!":who+" wins "+prize+"! 🎄";
+  nameEl.value="";check();
+  msg.textContent="Next player: enter a name to spin.";
+}
+clearBtn.addEventListener("click",function(){
+  if(spinning)return;
+  if(!armClear){armClear=true;clearBtn.textContent="Tap again to confirm";setTimeout(function(){armClear=false;clearBtn.textContent="Clear list";},3000);return;}
+  if(db){db.collection("spins").get().then(function(q){q.docs.forEach(function(d){db.doc("spins/"+d.id).delete().catch(function(){});});}).catch(function(){});}
+  winners=[];save();render();armClear=false;clearBtn.textContent="Clear list";
+});
+load();render();draw();check();
+})();
+</script>
+</body>
+</html>
