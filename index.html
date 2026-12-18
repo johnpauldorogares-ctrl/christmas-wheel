@@ -40,6 +40,9 @@ li b{overflow-wrap:anywhere}
 li span{font-weight:600;color:var(--red);white-space:nowrap}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]) li span{color:var(--gold)}}
 .empty{color:var(--muted)}
+[hidden]{display:none!important}
+#hostMsg{font-size:.86rem;color:var(--muted);margin:6px 0}
+#hostMsg:empty{display:none}
 </style>
 </head>
 <body>
@@ -63,9 +66,9 @@ li span{font-weight:600;color:var(--red);white-space:nowrap}
   <button id="spin" disabled>Spin the wheel</button>
   <div class="row" style="justify-content:space-between;align-items:center">
     <h2>Winners</h2>
-    <span class="row"><button class="ghost" id="csv">Download CSV</button><button class="ghost" id="clear">Clear list</button></span>
+    <button class="ghost" id="host" type="button">Host</button><input id="hostKey" type="file" hidden accept=".txt,text/plain"><span id="tools" class="row" hidden><button class="ghost" id="csv">Download CSV</button><button class="ghost" id="clear">Clear list</button></span>
   </div>
-  <ol id="winners"></ol>
+  <p role="status" id="hostMsg"></p><ol id="winners"></ol>
 </section>
 </main>
 
@@ -112,8 +115,34 @@ function record(w){
   winners.push(w);save();render();
   if(SHEET_URL){try{fetch(SHEET_URL,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain"},body:JSON.stringify(w)}).catch(function(){});}catch(e){}}
 }
+const host=document.getElementById('host'),keyFile=document.getElementById('hostKey'),tools=document.getElementById('tools'),notice=document.getElementById('hostMsg');
+let unlocked=false,lockTimer;
+function lockHost(){
+  unlocked=false;tools.hidden=true;host.textContent='Host';notice.textContent='';
+  clearTimeout(lockTimer);armClear=false;clearBtn.textContent='Clear list';keyFile.value='';
+}
+host.onclick=()=>{
+  if(unlocked)return lockHost();
+  notice.textContent='Select your private Wheel-Host-Key.txt file to unlock host controls.';
+  keyFile.click();
+};
+keyFile.onchange=async()=>{
+  const f=keyFile.files[0];keyFile.value='';
+  if(!f)return;
+  try{
+    if(f.size>256)throw Error();
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode((await f.text()).trim()));
+    const hex=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+    if(hex!=='02ec400f016ef12e8609204f508d15b74b5fe315ca02e36350fd380db858ee45')throw Error();
+    unlocked=true;tools.hidden=false;host.textContent='Lock';
+    notice.textContent='Host controls unlocked for 10 minutes. Results are local to this browser.';
+    lockTimer=setTimeout(lockHost,600000);
+  }catch(e){lockHost();notice.textContent='Unable to unlock. Choose the correct host key on the HTTPS site.';}
+};
+window.addEventListener('pagehide',lockHost);
 function cell(v){v=String(v);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"';}
 csvBtn.addEventListener("click",function(){
+  if(!unlocked)return;
   var rows=["Name,Prize,Time"].concat(winners.map(function(w){return [cell(w.name),cell(w.prize),cell(w.ts?new Date(w.ts).toISOString():"")].join(",");}));
   var a=document.createElement("a");a.href=URL.createObjectURL(new Blob([rows.join("\r\n")],{type:"text/csv"}));a.download="christmas-wheel-results.csv";document.body.appendChild(a);a.click();a.remove();
 });
@@ -163,6 +192,7 @@ function finish(who,prize){
   msg.textContent="Next player: enter a name to spin.";
 }
 clearBtn.addEventListener("click",function(){
+  if(!unlocked)return;
   if(spinning)return;
   if(!armClear){armClear=true;clearBtn.textContent="Tap again to confirm";setTimeout(function(){armClear=false;clearBtn.textContent="Clear list";},3000);return;}
   if(db){db.collection("spins").get().then(function(q){q.docs.forEach(function(d){db.doc("spins/"+d.id).delete().catch(function(){});});}).catch(function(){});}
